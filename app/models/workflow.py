@@ -45,6 +45,7 @@ class WorkflowRun(Base):
     )
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending", index=True)
     input_payload: Mapped[dict[str, Any] | None] = mapped_column(JsonType, nullable=True)
+    context_payload: Mapped[dict[str, Any] | None] = mapped_column(JsonType, nullable=True)
     idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True, unique=True)
     created_by: Mapped[str] = mapped_column(String(128), nullable=False)
     created_at: Mapped[datetime] = mapped_column(

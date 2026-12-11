@@ -56,6 +56,7 @@ class WorkflowRunRead(BaseModel):
     workflow_id: str
     status: str
     input_payload: dict[str, Any] | None
+    context_payload: dict[str, Any] | None = None
     idempotency_key: str | None
     created_by: str
     created_at: datetime
@@ -78,6 +79,19 @@ class ClaimRequest(BaseModel):
 class ClaimResponse(BaseModel):
     activity: ActivityRead
     attempt_token: str
+    execution: dict[str, Any] | None = None
+
+
+class ActivityCatalogItem(BaseModel):
+    type: str
+    category: str
+    summary: str
+    description: str
+    claimed_by_worker: bool
+    fields: list[dict[str, Any]]
+    yaml_example: str
+    notes: list[str]
+    required_fields: list[str]
 
 
 class ReportRequest(BaseModel):

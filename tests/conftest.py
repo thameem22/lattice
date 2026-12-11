@@ -129,7 +129,8 @@ async def drive_queued_workers(client: AsyncClient, run_id: str, worker_id: str 
         queued = [
             a
             for a in run["activities"]
-            if a["status"] == "queued" and a["activity_type"] in {"script", "sleep", "test"}
+            if a["status"] == "queued"
+            and a["activity_type"] in {"script", "sleep", "test", "http"}
         ]
         if not queued:
             return

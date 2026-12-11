@@ -1,0 +1,70 @@
+name: kitchen-sink
+version: 1
+description: Exercises all ten activity types
+entry: init
+activities:
+  init:
+    type: set
+    vars:
+      phase: start
+      CHECKS_OK: true
+    next: [route]
+
+  route:
+    type: switch
+    match: input.mode
+    cases:
+      full: locked
+      lite: ping
+    default: ping
+
+  locked:
+    type: mutex
+    lock: kitchen-lock
+    then: prep
+    next: [fanout]
+
+  prep:
+    type: sequence
+    children: [prep_script, prep_sleep]
+
+  prep_script:
+    type: script
+    command: ["python", "-c", "print('prep')"]
+
+  prep_sleep:
+    type: sleep
+    seconds: 1
+
+  fanout:
+    type: parallel
+    branches: [unit, lint, ping]
+    next: [verify]
+
+  unit:
+    type: retry
+    max_attempts: 2
+    then: unit_script
+
+  unit_script:
+    type: script
+    command: ["pytest", "-q"]
+
+  lint:
+    type: script
+    command: ["ruff", "check", "."]
+
+  ping:
+    type: http
+    method: GET
+    url: "https://example.test/health"
+    expect_status: 200
+
+  verify:
+    type: test
+    assert: "true"
+    next: [done]
+
+  done:
+    type: script
+    command: ["echo", "done"]

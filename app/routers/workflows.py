@@ -8,6 +8,7 @@ from app.core.exceptions import NotFoundError
 from app.database import get_db
 from app.persistence.workflow_repo import WorkflowRepository
 from app.schemas.api import (
+    ActivityCatalogItem,
     ActivityRead,
     ClaimRequest,
     ClaimResponse,
@@ -18,6 +19,9 @@ from app.schemas.api import (
     WorkflowStart,
     WorkflowStatusRead,
 )
+from app.activities.docs import full_documentation_bundle
+from app.activities.handlers import worker_claim_payload
+from app.activities.registry import catalog
 from app.services.workflow_service import (
     claim_activity,
     register_workflow,
@@ -27,6 +31,24 @@ from app.services.workflow_service import (
 )
 
 router = APIRouter(prefix="/api/v1", tags=["workflows"])
+
+
+@router.get("/activity-types", response_model=list[ActivityCatalogItem])
+async def list_activity_catalog(
+    user: CurrentUser = Depends(get_current_user),
+) -> list[ActivityCatalogItem]:
+    """Return the ten typed activities used to author workflow YAML."""
+    _ = user
+    return [ActivityCatalogItem.model_validate(item) for item in catalog()]
+
+
+@router.get("/activity-types/docs")
+async def activity_docs(
+    user: CurrentUser = Depends(get_current_user),
+) -> dict:
+    """Cheatsheet + markdown catalog for YAML authors."""
+    _ = user
+    return full_documentation_bundle()
 
 
 @router.post("/workflows", response_model=WorkflowDefRead, status_code=201)
@@ -148,7 +170,9 @@ async def claim(
     await db.commit()
     assert act.attempt_token
     return ClaimResponse(
-        activity=ActivityRead.model_validate(act), attempt_token=act.attempt_token
+        activity=ActivityRead.model_validate(act),
+        attempt_token=act.attempt_token,
+        execution=worker_claim_payload(act.activity_type, act.config),
     )
 
 

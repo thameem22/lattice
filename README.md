@@ -1,38 +1,45 @@
 # Lattice
 
-MIT-licensed **workflow runner**. Define workflows in YAML with typed activities.
-Workers claim work activities and report status back to the API. Query workflow
-and activity status at any time.
+MIT-licensed **workflow runner**. Define workflows in YAML using **ten typed activities**.
+Workers claim work activities and report status to the API. Query workflow and activity
+status at any time.
 
 No Docker for the app. Python 3.12+ and Postgres 14+.
 
-## Activity types
+## Ten activity types
 
-| Type | Role |
-|------|------|
-| `script` | Run a command (worker executes, reports outcome) |
-| `sleep` | Wait N seconds |
-| `test` | Assert a condition |
-| `retry` | Re-run a child activity up to `max_attempts` |
-| `parallel` | Run branches concurrently (max 10), then continue |
-| `mutex` | Hold a named lock while `then` runs |
-| `sequence` | Run `children` in order |
+| Type | Category | Role |
+|------|----------|------|
+| `script` | worker | Run a command/script |
+| `sleep` | worker | Wait N seconds |
+| `test` | worker | Assert a condition |
+| `http` | worker | HTTP request with expected status |
+| `retry` | control | Retry a child activity |
+| `parallel` | control | Run branches concurrently (≤10) |
+| `mutex` | control | Exclusive named lock around `then` |
+| `sequence` | control | Run children in order |
+| `switch` | control | Branch on `input.*` / `vars.*` |
+| `set` | control | Merge vars into run context |
 
-Control types (`parallel`, `mutex`, `retry`, `sequence`) are advanced by the engine.
-Worker types (`script`, `sleep`, `test`) are claimed and reported by workers.
+Authoring help:
+
+- `GET /api/v1/activity-types` — machine-readable field catalog  
+- `GET /api/v1/activity-types/docs` — cheatsheet + markdown  
+
+Definitions live in `app/activities/` and drive YAML validation.
 
 ## Example
 
-See `examples/workflows/nightly.yaml` and `simple.yaml`.
+See `examples/workflows/` (`simple.yaml`, `nightly.yaml`, `kitchen_sink.yaml`).
 
 ```bash
-POST /api/v1/workflows          # register YAML
-POST /api/v1/runs               # start a run
-GET  /api/v1/runs/{id}          # run + activities
-GET  /api/v1/runs/{id}/status   # progress counts
+POST /api/v1/workflows
+POST /api/v1/runs
+GET  /api/v1/runs/{id}
+GET  /api/v1/runs/{id}/status
 GET  /api/v1/runs/{id}/activities?status=queued
 GET  /api/v1/activities/{id}
-POST /api/v1/activities/{id}/claim
+POST /api/v1/activities/{id}/claim   # returns execution payload for workers
 POST /api/v1/activities/{id}/report
 ```
 
@@ -52,8 +59,6 @@ uvicorn app.main:app --reload --port 8000
 ```bash
 pytest -q
 ```
-
-Uses in-memory SQLite (no Postgres required for unit tests).
 
 ## License
 

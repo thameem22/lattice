@@ -41,6 +41,7 @@ def upgrade() -> None:
         sa.Column("workflow_id", sa.String(64), sa.ForeignKey("workflow_definition.id"), nullable=False),
         sa.Column("status", sa.String(32), nullable=False),
         sa.Column("input_payload", JsonType, nullable=True),
+        sa.Column("context_payload", JsonType, nullable=True),
         sa.Column("idempotency_key", sa.String(128), nullable=True, unique=True),
         sa.Column("created_by", sa.String(128), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),

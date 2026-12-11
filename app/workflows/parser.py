@@ -5,10 +5,8 @@ from typing import Any
 
 import yaml
 
-from app.config import settings
+from app.activities.validators import validate_activity_body
 from app.core.exceptions import ValidationError
-
-ACTIVITY_TYPES = {"script", "sleep", "test", "retry", "parallel", "mutex", "sequence"}
 
 
 @dataclass
@@ -16,17 +14,61 @@ class ParsedActivity:
     key: str
     type: str
     next: list[str] = field(default_factory=list)
-    # type-specific
     command: list[str] | None = None
     seconds: int | None = None
     assert_expr: str | None = None
     lock: str | None = None
     then: str | None = None
     branches: list[str] = field(default_factory=list)
-    children: list[str] = field(default_factory=list)  # sequence
+    children: list[str] = field(default_factory=list)
     max_attempts: int = 1
     max_parallel: int = 10
+    # http / switch / set
+    method: str | None = None
+    url: str | None = None
+    headers: dict[str, Any] | None = None
+    body: str | None = None
+    json_body: dict[str, Any] | None = None
+    expect_status: int | None = None
+    match: str | None = None
+    cases: dict[str, str] = field(default_factory=dict)
+    default: str | None = None
+    vars: dict[str, Any] = field(default_factory=dict)
+    cwd: str | None = None
+    env: dict[str, Any] | None = None
+    timeout_seconds: int | None = None
+    message: str | None = None
     raw: dict[str, Any] = field(default_factory=dict)
+
+    def to_graph_node(self) -> dict[str, Any]:
+        return {
+            "key": self.key,
+            "type": self.type,
+            "next": self.next,
+            "command": self.command,
+            "cwd": self.cwd,
+            "env": self.env,
+            "timeout_seconds": self.timeout_seconds,
+            "seconds": self.seconds,
+            "assert": self.assert_expr,
+            "message": self.message,
+            "lock": self.lock,
+            "then": self.then,
+            "branches": self.branches,
+            "children": self.children,
+            "max_attempts": self.max_attempts,
+            "max_parallel": self.max_parallel,
+            "method": self.method,
+            "url": self.url,
+            "headers": self.headers,
+            "body": self.body,
+            "json": self.json_body,
+            "expect_status": self.expect_status,
+            "match": self.match,
+            "cases": self.cases,
+            "default": self.default,
+            "vars": self.vars,
+        }
 
 
 @dataclass
@@ -44,104 +86,67 @@ class ParsedWorkflow:
             "version": self.version,
             "description": self.description,
             "entry": self.entry,
-            "activities": {
-                k: {
-                    "key": a.key,
-                    "type": a.type,
-                    "next": a.next,
-                    "command": a.command,
-                    "seconds": a.seconds,
-                    "assert": a.assert_expr,
-                    "lock": a.lock,
-                    "then": a.then,
-                    "branches": a.branches,
-                    "children": a.children,
-                    "max_attempts": a.max_attempts,
-                    "max_parallel": a.max_parallel,
-                }
-                for k, a in self.activities.items()
-            },
+            "activities": {k: a.to_graph_node() for k, a in self.activities.items()},
         }
 
 
-def _as_str_list(value: Any, *, field_name: str) -> list[str]:
+def _as_str_list(value: Any) -> list[str]:
     if value is None:
         return []
     if isinstance(value, str):
         return [value]
     if isinstance(value, list):
         return [str(x) for x in value]
-    raise ValidationError(f"'{field_name}' must be a string or list.", error_code="bad_yaml")
+    raise ValidationError("Expected string or list of strings.", error_code="bad_yaml")
 
 
 def _parse_activity(key: str, body: dict[str, Any], activities: dict[str, ParsedActivity]) -> None:
     if key in activities:
         return
-    act_type = str(body.get("type") or "script")
-    if act_type not in ACTIVITY_TYPES:
-        raise ValidationError(
-            f"Unknown activity type '{act_type}' on '{key}'.",
-            error_code="bad_activity_type",
-        )
 
-    # Expand nested retry.activity into a synthetic child key
-    then = body.get("then")
+    # Expand nested retry.activity before validation snapshot
+    body = dict(body)
     nested = body.get("activity")
-    if act_type == "retry" and isinstance(nested, dict) and not then:
+    then = body.get("then")
+    if body.get("type") == "retry" and isinstance(nested, dict) and not then:
         child_key = f"{key}__body"
         _parse_activity(child_key, nested, activities)
+        body["then"] = child_key
         then = child_key
 
-    nxt = _as_str_list(body.get("next"), field_name="next")
-    branches = _as_str_list(body.get("branches"), field_name="branches")
-    children = _as_str_list(body.get("children"), field_name="children")
+    definition = validate_activity_body(key, body)
+
+    cases_raw = body.get("cases") or {}
+    cases = {str(k): str(v) for k, v in cases_raw.items()} if isinstance(cases_raw, dict) else {}
 
     command = body.get("command")
-    if command is not None and not isinstance(command, list):
-        raise ValidationError(f"Activity '{key}' command must be a list.", error_code="bad_yaml")
-
-    max_attempts = int(body.get("max_attempts") or 1)
-    if act_type == "retry":
-        max_attempts = max(max_attempts, int(body.get("max_attempts") or 3))
-
-    max_parallel = int(body.get("max_parallel") or settings.max_fork_width)
-
-    if act_type == "script" and not command:
-        raise ValidationError(f"script '{key}' requires command.", error_code="bad_script")
-    if act_type == "sleep" and body.get("seconds") is None:
-        raise ValidationError(f"sleep '{key}' requires seconds.", error_code="bad_sleep")
-    if act_type == "test" and not body.get("assert"):
-        raise ValidationError(f"test '{key}' requires assert.", error_code="bad_test")
-    if act_type == "mutex" and (not body.get("lock") or not then):
-        raise ValidationError(
-            f"mutex '{key}' requires lock and then.", error_code="bad_mutex"
-        )
-    if act_type == "retry" and not then:
-        raise ValidationError(f"retry '{key}' requires then or activity.", error_code="bad_retry")
-    if act_type == "parallel":
-        if not branches:
-            raise ValidationError(f"parallel '{key}' requires branches.", error_code="bad_parallel")
-        if len(branches) > settings.max_fork_width:
-            raise ValidationError(
-                f"parallel '{key}' exceeds max {settings.max_fork_width} branches.",
-                error_code="parallel_too_wide",
-            )
-    if act_type == "sequence" and not children:
-        raise ValidationError(f"sequence '{key}' requires children.", error_code="bad_sequence")
-
     activities[key] = ParsedActivity(
         key=key,
-        type=act_type,
-        next=nxt,
-        command=[str(c) for c in command] if command else None,
+        type=definition.type,
+        next=_as_str_list(body.get("next")),
+        command=[str(c) for c in command] if isinstance(command, list) else None,
+        cwd=str(body["cwd"]) if body.get("cwd") else None,
+        env=body.get("env") if isinstance(body.get("env"), dict) else None,
+        timeout_seconds=int(body["timeout_seconds"]) if body.get("timeout_seconds") is not None else None,
         seconds=int(body["seconds"]) if body.get("seconds") is not None else None,
         assert_expr=str(body["assert"]) if body.get("assert") else None,
+        message=str(body["message"]) if body.get("message") else None,
         lock=str(body["lock"]) if body.get("lock") else None,
         then=str(then) if then else None,
-        branches=branches,
-        children=children,
-        max_attempts=max(1, max_attempts),
-        max_parallel=max_parallel,
+        branches=_as_str_list(body.get("branches")),
+        children=_as_str_list(body.get("children")),
+        max_attempts=max(1, int(body.get("max_attempts") or (3 if definition.type == "retry" else 1))),
+        max_parallel=int(body.get("max_parallel") or 10),
+        method=str(body.get("method") or "GET").upper() if definition.type == "http" else None,
+        url=str(body["url"]) if body.get("url") else None,
+        headers=body.get("headers") if isinstance(body.get("headers"), dict) else None,
+        body=str(body["body"]) if body.get("body") is not None else None,
+        json_body=body.get("json") if isinstance(body.get("json"), dict) else None,
+        expect_status=int(body["expect_status"]) if body.get("expect_status") is not None else None,
+        match=str(body["match"]) if body.get("match") else None,
+        cases=cases,
+        default=str(body["default"]) if body.get("default") else None,
+        vars=dict(body.get("vars") or {}) if isinstance(body.get("vars"), dict) else {},
         raw=body,
     )
 
@@ -177,11 +182,12 @@ def parse_workflow_yaml(raw: str) -> ParsedWorkflow:
     if entry not in activities:
         raise ValidationError(f"Entry '{entry}' is not defined.", error_code="bad_entry")
 
-    # Referential integrity
     for a in list(activities.values()):
-        refs = a.next + a.branches + a.children
+        refs = list(a.next) + list(a.branches) + list(a.children) + list(a.cases.values())
         if a.then:
             refs.append(a.then)
+        if a.default:
+            refs.append(a.default)
         for ref in refs:
             if ref not in activities:
                 raise ValidationError(

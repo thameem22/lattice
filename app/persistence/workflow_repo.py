@@ -72,6 +72,7 @@ class WorkflowRepository:
             workflow_id=workflow_id,
             status="pending",
             input_payload=input_payload,
+            context_payload={},
             idempotency_key=idempotency_key,
             created_by=created_by,
         )

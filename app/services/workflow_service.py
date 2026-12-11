@@ -5,26 +5,22 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.activities.handlers import (
+    build_activity_config_snapshot,
+    merge_vars,
+    resolve_switch_target,
+    worker_claim_payload,
+)
 from app.core.exceptions import ConflictError, NotFoundError, RejectedReportError, ValidationError
 from app.engine.leases import acquire_mutex, release_mutex
-from app.engine.state_machine import TERMINAL, WORKER_TYPES, can_transition
+from app.engine.state_machine import CONTROL_TYPES, TERMINAL, WORKER_TYPES, can_transition
 from app.models.workflow import ActivityRun, WorkflowDefinition, WorkflowRun
 from app.persistence.workflow_repo import WorkflowRepository
 from app.workflows.parser import parse_workflow_yaml
 
 
 def _activity_config(spec: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "command": spec.get("command"),
-        "seconds": spec.get("seconds"),
-        "assert": spec.get("assert"),
-        "lock": spec.get("lock"),
-        "then": spec.get("then"),
-        "branches": spec.get("branches") or [],
-        "children": spec.get("children") or [],
-        "next": spec.get("next") or [],
-        "max_parallel": spec.get("max_parallel", 10),
-    }
+    return build_activity_config_snapshot(spec)
 
 
 async def register_workflow(
@@ -108,7 +104,7 @@ async def _queue(db: AsyncSession, act: ActivityRun) -> None:
     if act.status == "pending":
         await _set_status(db, act, "queued")
     # Control-flow nodes are advanced by the engine without a worker claim
-    if act.activity_type in {"parallel", "mutex", "retry", "sequence"} and act.status == "queued":
+    if act.activity_type in CONTROL_TYPES and act.status == "queued":
         await _activate_control(db, act)
 
 
@@ -155,6 +151,39 @@ async def _activate_control(db: AsyncSession, act: ActivityRun) -> None:
         act.mutex_name = lock
         if then:
             await _queue(db, by_key[then])
+    elif act.activity_type == "set":
+        run.context_payload = merge_vars(run.context_payload, spec.get("vars") or {})
+        await _complete_control(db, act, wf.graph, by_key)
+        return
+    elif act.activity_type == "switch":
+        target = resolve_switch_target(
+            match=str(spec.get("match") or ""),
+            cases=spec.get("cases") or {},
+            default=spec.get("default"),
+            input_payload=run.input_payload,
+            context=run.context_payload,
+        )
+        if not target:
+            act.status = "failed"
+            act.error_message = "switch matched no case and has no default"
+            await repo.append_event(
+                workflow_run_id=run.id,
+                activity_id=act.id,
+                activity_key=act.activity_key,
+                from_status="running",
+                to_status="failed",
+            )
+            run.status = "failed"
+            await db.flush()
+            return
+        # Mark non-selected case targets as skipped so the run can complete.
+        case_targets = {str(v) for v in (spec.get("cases") or {}).values()}
+        if spec.get("default"):
+            case_targets.add(str(spec["default"]))
+        for other in case_targets:
+            if other != target and by_key[other].status == "pending":
+                await _set_status(db, by_key[other], "skipped")
+        await _queue(db, by_key[target])
     await db.flush()
 
 
@@ -308,7 +337,7 @@ async def _on_activity_finished(db: AsyncSession, finished: ActivityRun) -> None
             pass
         await _queue(db, by_key[nxt])
 
-    if all(a.status == "succeeded" for a in run.activities):
+    if all(a.status in TERMINAL and a.status != "failed" for a in run.activities):
         run.status = "succeeded"
     await db.flush()
 
@@ -349,6 +378,14 @@ async def _maybe_complete_parents(
                     await release_mutex(
                         db, name=parent.mutex_name, fence_token=parent.attempt_token
                     )
+                await _complete_control(db, parent, graph, by_key)
+
+        elif spec["type"] == "switch":
+            cases = spec.get("cases") or {}
+            targets = set(str(v) for v in cases.values())
+            if spec.get("default"):
+                targets.add(str(spec["default"]))
+            if finished.activity_key in targets and finished.status == "succeeded":
                 await _complete_control(db, parent, graph, by_key)
 
 
