@@ -1,0 +1,17 @@
+name: fork-join-demo
+version: 1
+description: Fan-out then join
+entry: start
+steps:
+  start:
+    type: fork
+    branches: [left, right]
+  left:
+    type: run
+    next: [merge]
+  right:
+    type: run
+    next: [merge]
+  merge:
+    type: join
+    next: []
