@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.core.exceptions import register_exception_handlers
-from app.routers import health, plans, runs
+from app.routers import health, workflows
 
 logger = logging.getLogger(__name__)
 
@@ -31,10 +31,11 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="Lattice",
         description=(
-            "Durable plan runner: YAML DAGs, step state machines, "
-            "sequence-fenced reports, and exclusive leases."
+            "Durable workflow runner. YAML workflows with typed activities "
+            "(script, sleep, test, retry, parallel, mutex, sequence). "
+            "Workers claim and report status; query workflow and activity status via API."
         ),
-        version="0.1.0",
+        version="0.2.0",
         lifespan=lifespan,
         docs_url="/docs" if settings.enable_openapi else None,
         redoc_url="/redoc" if settings.enable_openapi else None,
@@ -49,8 +50,7 @@ def create_app() -> FastAPI:
     )
     register_exception_handlers(app)
     app.include_router(health.router)
-    app.include_router(plans.router)
-    app.include_router(runs.router)
+    app.include_router(workflows.router)
     return app
 
 

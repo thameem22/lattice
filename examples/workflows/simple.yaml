@@ -1,0 +1,16 @@
+name: simple-pipeline
+version: 1
+description: Sequential script then sleep
+entry: build
+activities:
+  build:
+    type: script
+    command: ["echo", "build"]
+    next: [wait]
+  wait:
+    type: sleep
+    seconds: 1
+    next: [check]
+  check:
+    type: test
+    assert: "true"

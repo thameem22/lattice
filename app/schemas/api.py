@@ -6,11 +6,11 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class PlanRegister(BaseModel):
+class WorkflowRegister(BaseModel):
     yaml: str = Field(min_length=1)
 
 
-class PlanRead(BaseModel):
+class WorkflowDefRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
@@ -22,42 +22,53 @@ class PlanRead(BaseModel):
     created_at: datetime
 
 
-class RunCreate(BaseModel):
-    plan_id: str
+class WorkflowStart(BaseModel):
+    workflow_id: str
     input: dict[str, Any] | None = None
+    idempotency_key: str | None = Field(default=None, max_length=128)
 
 
-class StepRead(BaseModel):
+class ActivityRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
-    run_id: str
-    step_key: str
-    step_type: str
+    workflow_run_id: str
+    activity_key: str
+    activity_type: str
     status: str
-    expected_seq: int
-    fence_token: str | None
-    worker_id: str | None
-    lease_name: str | None
+    config: dict[str, Any] | None
     attempt: int
     max_attempts: int
+    expected_seq: int
+    attempt_token: str | None
+    worker_id: str | None
+    mutex_name: str | None
     error_message: str | None
     output_payload: dict[str, Any] | None
     created_at: datetime
     updated_at: datetime
 
 
-class RunRead(BaseModel):
+class WorkflowRunRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
-    plan_id: str
+    workflow_id: str
     status: str
     input_payload: dict[str, Any] | None
+    idempotency_key: str | None
     created_by: str
     created_at: datetime
     updated_at: datetime
-    steps: list[StepRead] = []
+    activities: list[ActivityRead] = []
+
+
+class WorkflowStatusRead(BaseModel):
+    workflow_run_id: str
+    status: str
+    counts: dict[str, int]
+    by_type: dict[str, dict[str, int]]
+    total_activities: int
 
 
 class ClaimRequest(BaseModel):
@@ -65,14 +76,14 @@ class ClaimRequest(BaseModel):
 
 
 class ClaimResponse(BaseModel):
-    step: StepRead
-    fence_token: str
+    activity: ActivityRead
+    attempt_token: str
 
 
 class ReportRequest(BaseModel):
     worker_id: str = Field(min_length=1, max_length=128)
-    fence_token: str = Field(min_length=1)
+    attempt_token: str = Field(min_length=1)
     seq: int = Field(ge=1)
-    status: Literal["succeeded", "failed"]
+    outcome: Literal["succeeded", "failed"]
     output: dict[str, Any] | None = None
     error_message: str | None = None

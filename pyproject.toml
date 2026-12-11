@@ -1,7 +1,7 @@
 [project]
 name = "lattice"
 version = "0.1.0"
-description = "Durable plan runner: YAML DAGs, step state machines, leases, and crash-safe recovery"
+description = "Durable workflow runner with typed YAML activities (script, sleep, test, retry, parallel, mutex)"
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "MIT" }

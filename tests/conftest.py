@@ -21,6 +21,58 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.core.auth import CurrentUser
 from app.database import Base, get_db
 
+SIMPLE_YAML = """
+name: simple-pipeline
+version: 1
+entry: build
+activities:
+  build:
+    type: script
+    command: ["echo", "build"]
+    next: [wait]
+  wait:
+    type: sleep
+    seconds: 1
+    next: [check]
+  check:
+    type: test
+    assert: "true"
+"""
+
+PARALLEL_YAML = """
+name: parallel-demo
+version: 1
+entry: fanout
+activities:
+  fanout:
+    type: parallel
+    branches: [a, b]
+    next: [join_done]
+  a:
+    type: script
+    command: ["echo", "a"]
+  b:
+    type: script
+    command: ["echo", "b"]
+  join_done:
+    type: script
+    command: ["echo", "done"]
+"""
+
+MUTEX_YAML = """
+name: mutex-demo
+version: 1
+entry: lockstep
+activities:
+  lockstep:
+    type: mutex
+    lock: shared
+    then: work
+  work:
+    type: script
+    command: ["echo", "work"]
+"""
+
 
 @pytest_asyncio.fixture
 async def engine():
@@ -70,16 +122,32 @@ async def client(session_factory, operator) -> AsyncIterator[AsyncClient]:
         delattr(app.state, "_auth_override")
 
 
-SEQUENTIAL_YAML = """
-name: sequential-demo
-version: 1
-entry: prepare
-steps:
-  prepare:
-    type: run
-    next: [finish]
-  finish:
-    type: exclusive
-    lease: demo-lock
-    next: []
-"""
+async def drive_queued_workers(client: AsyncClient, run_id: str, worker_id: str = "w1") -> None:
+    """Claim+succeed every queued worker activity until none left (bounded)."""
+    for _ in range(50):
+        run = (await client.get(f"/api/v1/runs/{run_id}")).json()
+        queued = [
+            a
+            for a in run["activities"]
+            if a["status"] == "queued" and a["activity_type"] in {"script", "sleep", "test"}
+        ]
+        if not queued:
+            return
+        for act in queued:
+            claim = await client.post(
+                f"/api/v1/activities/{act['id']}/claim",
+                json={"worker_id": worker_id},
+            )
+            assert claim.status_code == 200, claim.text
+            token = claim.json()["attempt_token"]
+            rep = await client.post(
+                f"/api/v1/activities/{act['id']}/report",
+                json={
+                    "worker_id": worker_id,
+                    "attempt_token": token,
+                    "seq": 1,
+                    "outcome": "succeeded",
+                    "output": {"ok": True},
+                },
+            )
+            assert rep.status_code == 200, rep.text

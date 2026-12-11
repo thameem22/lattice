@@ -1,0 +1,47 @@
+name: nightly-checks
+version: 1
+description: Mutex gate, prep script, parallel checks, then verify
+entry: gate
+activities:
+  gate:
+    type: mutex
+    lock: nightly-lock
+    then: prep
+    next: []
+
+  prep:
+    type: script
+    command: ["python", "scripts/prep.py"]
+    next: [checks]
+
+  checks:
+    type: parallel
+    max_parallel: 3
+    branches: [unit, lint, pause]
+    next: [verify]
+
+  unit:
+    type: retry
+    max_attempts: 3
+    then: unit_script
+
+  unit_script:
+    type: script
+    command: ["pytest", "-q"]
+
+  lint:
+    type: script
+    command: ["ruff", "check", "."]
+
+  pause:
+    type: sleep
+    seconds: 2
+
+  verify:
+    type: test
+    assert: "env.CHECKS_OK == true"
+    next: [done]
+
+  done:
+    type: script
+    command: ["python", "scripts/notify.py"]

@@ -1,38 +1,51 @@
 # Lattice
 
-MIT-licensed **durable plan runner**. Plans are generic YAML DAGs of steps. Workers
-claim steps and report status; only the next sequenced, correctly fenced report is
-applied. Named exclusive leases prevent two workers from holding the same lock.
+MIT-licensed **workflow runner**. Define workflows in YAML with typed activities.
+Workers claim work activities and report status back to the API. Query workflow
+and activity status at any time.
 
-No Docker required for the API. Python 3.12+ and Postgres 14+.
+No Docker for the app. Python 3.12+ and Postgres 14+.
 
-## Concepts
+## Activity types
 
-| Concept | Role |
-|---------|------|
-| **Plan** | Versioned YAML DAG (`run`, `fork`≤10, `join`, `exclusive`, `call`) |
-| **Run** | One execution of a plan |
-| **Step** | State machine: `pending → queued → running → succeeded\|failed` |
-| **Report** | Accepted only if `seq` is next and `fence_token` matches |
-| **Lease** | Named exclusive lock with TTL / reclaim |
-| **Replay log** | Append-only engine events for recovery |
-| **Transition log** | Append-only step status history (interval index later) |
+| Type | Role |
+|------|------|
+| `script` | Run a command (worker executes, reports outcome) |
+| `sleep` | Wait N seconds |
+| `test` | Assert a condition |
+| `retry` | Re-run a child activity up to `max_attempts` |
+| `parallel` | Run branches concurrently (max 10), then continue |
+| `mutex` | Hold a named lock while `then` runs |
+| `sequence` | Run `children` in order |
+
+Control types (`parallel`, `mutex`, `retry`, `sequence`) are advanced by the engine.
+Worker types (`script`, `sleep`, `test`) are claimed and reported by workers.
+
+## Example
+
+See `examples/workflows/nightly.yaml` and `simple.yaml`.
+
+```bash
+POST /api/v1/workflows          # register YAML
+POST /api/v1/runs               # start a run
+GET  /api/v1/runs/{id}          # run + activities
+GET  /api/v1/runs/{id}/status   # progress counts
+GET  /api/v1/runs/{id}/activities?status=queued
+GET  /api/v1/activities/{id}
+POST /api/v1/activities/{id}/claim
+POST /api/v1/activities/{id}/report
+```
 
 ## Setup
 
 ```bash
 python -m venv .venv
 # Windows: .venv\Scripts\activate
-source .venv/bin/activate
 pip install -r requirements-dev.txt
 cp .env.example .env
-
-# create DB/user in local Postgres, then:
 alembic upgrade head
 uvicorn app.main:app --reload --port 8000
 ```
-
-Docs: http://localhost:8000/docs
 
 ## Tests
 
@@ -40,18 +53,7 @@ Docs: http://localhost:8000/docs
 pytest -q
 ```
 
-Uses in-memory SQLite — no Postgres needed for unit/API tests.
-
-## Example plan
-
-See `examples/plans/sequential.yaml` and `fork_join.yaml`.
-
-Flow:
-
-1. `POST /api/v1/plans` with YAML  
-2. `POST /api/v1/runs` with `plan_id`  
-3. `POST /api/v1/steps/{id}/claim`  
-4. `POST /api/v1/steps/{id}/report` with fence + seq  
+Uses in-memory SQLite (no Postgres required for unit tests).
 
 ## License
 

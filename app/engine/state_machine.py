@@ -1,17 +1,15 @@
 from __future__ import annotations
 
-# Step lifecycle. Workers drive queued→running→terminal via reports.
-# Engine drives pending→queued when scheduling.
-
 LEGAL_TRANSITIONS: dict[str, set[str]] = {
     "pending": {"queued"},
-    "queued": {"running", "pending"},  # pending = re-queue after dead worker reclaim
-    "running": {"succeeded", "failed", "queued"},  # queued = retry
+    "queued": {"running", "pending"},
+    "running": {"succeeded", "failed", "queued"},
     "succeeded": set(),
     "failed": set(),
 }
 
 TERMINAL = frozenset({"succeeded", "failed"})
+WORKER_TYPES = frozenset({"script", "sleep", "test"})
 
 
 def can_transition(from_status: str, to_status: str) -> bool:
